@@ -10,7 +10,7 @@ import (
 // Debug mirrors the old neko_common.Debug flag. Set from the -debug flag in RunCore.
 var Debug bool
 
-// VersionWasla is the app version stamp, e.g. "wasla-2.0.9-2026-12-05".
+// VersionWasla is the app version stamp, e.g. "wasla-2.0.10-2026-12-06".
 // Stamped by libs/build_go.sh with -X grpc_server.VersionWasla=...
 var VersionWasla string = "N/A"
 
