@@ -209,6 +209,10 @@ namespace WaslaGui {
         // the chain detour below must be set on whichever array
         // holds it.
         bool pastIsEndpoint = false;
+        // The previous (last emitted) ent's bean, for the UDP-detour
+        // guard below: a UDP-needing past hop detouring through a
+        // TCP-only next hop is structurally impossible.
+        std::shared_ptr<WaslaGui_fmt::AbstractBean> pastBean;
         int index = 0;
 
         for (const auto &ent: ents) {
@@ -276,6 +280,29 @@ namespace WaslaGui {
             if (index > 0) {
                 // chain rules: past
                 if (pastExternalStat == 0) {
+                    // UDP-detour guard (2026-12-06, WARP live
+                    // failure): a UDP-needing past hop — WireGuard
+                    // always, OpenVPN with a UDP proto — detouring
+                    // through a TCP-only next hop (SSH, HTTP proxy)
+                    // can never work. Its handshake is UDP-only and
+                    // sing-box answers the detour's ListenPacket with
+                    // os.ErrInvalid ("invalid argument"), so the core
+                    // spins on that cryptic error forever. Refuse
+                    // the build with a message that names the fix
+                    // instead of emitting a dead chain. The guard
+                    // only fires when the past hop really detours to
+                    // this hop: an endpoint next hop is reached
+                    // through its SOCKS gateway (UDP-capable, so
+                    // e.g. [WARP -> OpenVPN] stays allowed), and
+                    // the external-mapping branch below routes
+                    // through a mapping inbound, not a detour.
+                    if (pastBean != nullptr && pastBean->NeedsUdpDetour() &&
+                        !ent->bean->MapsToEndpoint() && !ent->bean->SupportsUdpDetour()) {
+                        status->result->error = QObject::tr(
+                            "%1 cannot go through %2 — it only supports TCP. Put %1 last in the chain.")
+                            .arg(pastBean->DisplayType(), ent->bean->DisplayName());
+                        return {};
+                    }
                     // The past object may be an endpoint
                     // (OpenVPN/WireGuard) or an outbound; detour lives
                     // on whichever array holds it. The target is
@@ -568,6 +595,7 @@ namespace WaslaGui {
             }
             pastTag = tagOut;
             pastExternalStat = thisExternalStat;
+            pastBean = ent->bean;
             index++;
         }
 

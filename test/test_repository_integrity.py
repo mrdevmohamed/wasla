@@ -2670,6 +2670,93 @@ class RepositoryIntegrityTests(unittest.TestCase):
         self.assertIn('_ent->type != "chain"', chain)
         self.assertNotIn("wireguard", chain)
 
+    def test_wireguard_chain_udp_detour_validation(self) -> None:
+        # Chain validation (2026-12-06 WARP live failure, VERDICT.md
+        # in wasla-warp-live): a WireGuard endpoint that is NOT the
+        # innermost hop and detours through a TCP-only outbound (SSH,
+        # HTTP proxy) is structurally impossible — WireGuard's
+        # handshake is UDP-only and sing-box answers the detour's
+        # ListenPacket with os.ErrInvalid ("invalid argument"), so
+        # the core spins on that cryptic error forever. The same
+        # applies to an OpenVPN endpoint with a UDP proto (the
+        # default). BuildChainInternal must refuse such a chain with
+        # a message that names the fix, instead of emitting it.
+        # Route targets resolve through the same function, so the
+        # guard covers them too.
+        abstract = (ROOT / "fmt" / "AbstractBean.hpp").read_text(encoding="utf-8")
+        self.assertIn("virtual bool NeedsUdpDetour() const { return false; };", abstract)
+        self.assertIn("virtual bool SupportsUdpDetour() const { return true; };", abstract)
+
+        # WireGuard always needs a UDP detour.
+        wg_bean = (ROOT / "fmt" / "WireGuardBean.hpp").read_text(encoding="utf-8")
+        self.assertIn("bool NeedsUdpDetour() const override { return true; };", wg_bean)
+
+        # OpenVPN needs one only with a UDP network (the default —
+        # sing-box defaults to udp when empty); a TCP proto dials
+        # plain TCP through the detour and works (PR #34 proved
+        # OpenVPN-over-VLESS), so it must NOT be refused.
+        ovpn_bean = (ROOT / "fmt" / "OpenVPNBean.hpp").read_text(encoding="utf-8")
+        ovpn_needs = re.search(
+            r"(?ms)bool NeedsUdpDetour\(\) const override \{(.*?)\};",
+            ovpn_bean,
+        )
+        self.assertIsNotNone(ovpn_needs, "OpenVPNBean must override NeedsUdpDetour")
+        ovpn_body = ovpn_needs.group(1)
+        self.assertIn('startsWith("udp")', ovpn_body)
+        self.assertIn("isEmpty()", ovpn_body)
+        self.assertNotIn("return true;", ovpn_body, "TCP OpenVPN must stay allowed")
+
+        # TCP-only detour targets: the sing-box `ssh` and `http`
+        # outbounds both answer ListenPacket with os.ErrInvalid.
+        ssh_bean = (ROOT / "fmt" / "SSHBean.hpp").read_text(encoding="utf-8")
+        self.assertIn("bool SupportsUdpDetour() const override { return false; };", ssh_bean)
+        socks_http = (ROOT / "fmt" / "SocksHttpBean.hpp").read_text(encoding="utf-8")
+        http_no_udp = re.search(
+            r"(?ms)bool SupportsUdpDetour\(\) const override \{(.*?)\};",
+            socks_http,
+        )
+        self.assertIsNotNone(http_no_udp, "SocksHttpBean must override SupportsUdpDetour")
+        # Only the HTTP variant is TCP-only; SOCKS5 carries UDP via
+        # UDP ASSOCIATE, so the override must key on type_HTTP.
+        self.assertIn("type_HTTP", http_no_udp.group(1))
+
+        builder = (ROOT / "db" / "ConfigBuilder.cpp").read_text(encoding="utf-8")
+        # The guard lives in the chain-detour branch (past hop gets
+        # `detour` to the next hop) and refuses BEFORE the detour is
+        # written, with a message naming the hop and the fix.
+        self.assertIn("pastBean->NeedsUdpDetour()", builder)
+        self.assertIn("!ent->bean->SupportsUdpDetour()", builder)
+        self.assertIn(
+            '"%1 cannot go through %2 — it only supports TCP. Put %1 last in the chain."',
+            builder,
+        )
+        self.assertLess(
+            builder.index("pastBean->NeedsUdpDetour()"),
+            builder.index('replaced["detour"] = nextHopTag'),
+            "the guard must refuse before the detour is written",
+        )
+        # An endpoint next hop is reached through its SOCKS gateway
+        # (UDP-capable), so [WARP -> OpenVPN] must stay allowed —
+        # the guard must exempt it.
+        self.assertIn("!ent->bean->MapsToEndpoint() && !ent->bean->SupportsUdpDetour()", builder)
+        # Bean-level predicates, not hardcoded type strings: no new
+        # endpoint type can silently miss the guard.
+        self.assertNotIn('ent->type == "wireguard"', builder)
+        self.assertNotIn('ent->type == "openvpn"', builder)
+
+        # Route targets resolve through the same BuildChainInternal
+        # and propagate its error, so a host -> profile row pointing
+        # at such a chain is refused with the same message instead
+        # of silently emitting a dead chain.
+        routes_fn = re.search(
+            r"(?ms)void BuildHostProfileRoutes\(.*?^    \}",
+            builder,
+        )
+        self.assertIsNotNone(routes_fn, "BuildHostProfileRoutes must exist")
+        routes_body = routes_fn.group(0)
+        self.assertIn("BuildChainInternal(1, members, status, {}, prefix)", routes_body)
+        self.assertIn("if (!status->result->error.isEmpty()) return;", routes_body)
+
     def test_wireguard_build_tag(self) -> None:
         # wasla_core must be built with with_wireguard: without it the
         # endpoint registry is a stub that fails at runtime. The tag

@@ -102,6 +102,13 @@ namespace WaslaGui_fmt {
 
         QString DisplayType() override { return "SSH"; };
 
+        // The sing-box `ssh` outbound is TCP-only: its ListenPacket
+        // returns os.ErrInvalid ("invalid argument"). A UDP-needing
+        // hop (WireGuard, UDP OpenVPN) detouring through SSH can
+        // never send its handshake — ConfigBuilder refuses such a
+        // chain instead of emitting it.
+        bool SupportsUdpDetour() const override { return false; };
+
         CoreObjOutboundBuildResult BuildCoreObjSingBox() override;
 
         bool TryParseLink(const QString &link);

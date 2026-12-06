@@ -26,6 +26,14 @@ namespace WaslaGui_fmt {
 
         QString DisplayType() override { return socks_http_type == type_HTTP ? "HTTP" : "Socks"; };
 
+        // An HTTP proxy outbound is TCP-only: sing-box's `http`
+        // outbound returns os.ErrInvalid from ListenPacket. A
+        // UDP-needing hop (WireGuard, UDP OpenVPN) detouring through
+        // it can never send its handshake — ConfigBuilder refuses
+        // such a chain instead of emitting it. SOCKS5 carries UDP
+        // via UDP ASSOCIATE, so a Socks profile stays allowed.
+        bool SupportsUdpDetour() const override { return socks_http_type != type_HTTP; };
+
         CoreObjOutboundBuildResult BuildCoreObjSingBox() override;
 
         bool TryParseLink(const QString &link);

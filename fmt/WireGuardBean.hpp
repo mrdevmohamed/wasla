@@ -80,6 +80,15 @@ namespace WaslaGui_fmt {
         // (see ConfigBuilder::BuildChainInternal).
         bool MapsToEndpoint() const override { return true; };
 
+        // WireGuard's handshake is UDP-only: this endpoint must be
+        // the innermost hop of a chain, or detour through a
+        // UDP-capable hop. Detouring it through a TCP-only hop
+        // (SSH, HTTP proxy) fails with sing-box's bare
+        // "invalid argument" forever — ConfigBuilder refuses such
+        // a chain instead of emitting it (see VERDICT.md in
+        // wasla-warp-live, 2026-12-06).
+        bool NeedsUdpDetour() const override { return true; };
+
         CoreObjOutboundBuildResult BuildCoreObjSingBox() override;
 
         // Parse a standard WireGuard .conf text ([Interface]/[Peer])
