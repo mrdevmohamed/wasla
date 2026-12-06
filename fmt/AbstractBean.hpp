@@ -71,6 +71,26 @@ namespace WaslaGui_fmt {
         // ordinary outbound beans.
         virtual bool MapsToEndpoint() const { return false; };
 
+        // Whether this bean needs a UDP detour to reach its server:
+        // true for endpoint beans whose transport is UDP-only
+        // (WireGuard always; OpenVPN when its network is UDP). Such
+        // a bean must be the innermost hop of a chain, or detour
+        // through a UDP-capable hop — detouring it through a
+        // TCP-only hop can never work (see SupportsUdpDetour).
+        virtual bool NeedsUdpDetour() const { return false; };
+
+        // Whether this bean's outbound can carry UDP traffic when
+        // used as a chain detour target (i.e. its sing-box outbound
+        // implements ListenPacket). Most outbounds (VMess, VLESS,
+        // Trojan, Shadowsocks, SOCKS, Hysteria2, TUIC, direct, ...)
+        // carry UDP. TCP-only beans return false: sing-box answers
+        // ListenPacket with os.ErrInvalid ("invalid argument") and
+        // the core then retries the handshake forever with no hint
+        // to the user. A UDP-needing hop detouring through one is
+        // structurally impossible, so ConfigBuilder refuses the
+        // build instead of emitting it.
+        virtual bool SupportsUdpDetour() const { return true; };
+
         virtual QString DisplayTypeAndName();
 
         //

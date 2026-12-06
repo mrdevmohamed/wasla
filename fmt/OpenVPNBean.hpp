@@ -142,6 +142,17 @@ namespace WaslaGui_fmt {
         // (see ConfigBuilder::BuildChainInternal).
         bool MapsToEndpoint() const override { return true; };
 
+        // With a UDP network (the default — sing-box defaults to
+        // udp when empty) the tunnel dials UDP, so this endpoint
+        // needs a UDP detour like WireGuard does: detouring it
+        // through a TCP-only hop (SSH, HTTP proxy) can never come
+        // up. With a TCP network it dials plain TCP through the
+        // detour, which works (PR #34 proved OpenVPN-over-VLESS).
+        bool NeedsUdpDetour() const override {
+            auto net = network.toLower();
+            return net.isEmpty() || net.startsWith("udp");
+        };
+
         CoreObjOutboundBuildResult BuildCoreObjSingBox() override;
 
         // Parse a .ovpn profile file's text into this bean. Unknown
