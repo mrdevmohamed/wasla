@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QProcess>
 #include <QWidget>
 #include "profile_editor.h"
 
@@ -36,9 +37,21 @@ private:
     void syncEndpointFromDialog();
     void syncEndpointToDialog();
 
+    // WARP registration (Phase B): run `wasla_core warp-register`
+    // via QProcess and fill the bean from its stdout JSON. The
+    // process is async so the dialog never freezes while the API
+    // answers; onRegisterFinished parses stdout on success and shows
+    // the core's stderr on failure (including the 429 guidance).
+    void runWarpRegister();
+    void onWarpRegisterFinished(int exitCode, QProcess::ExitStatus exitStatus);
+    // Status line for the WARP section: "Not registered", or
+    // "Registered ✓ — Free/Plus" once warp_device_id is set.
+    void refreshWarpStatus();
+
     Ui::EditWireGuard *ui;
     std::shared_ptr<WaslaGui::ProxyEntity> ent;
     bool m_syncingEndpoint = false;
     bool m_endpointSyncConnected = false;
+    QProcess *m_warpProcess = nullptr;
 };
 

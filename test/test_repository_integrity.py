@@ -2232,6 +2232,9 @@ class RepositoryIntegrityTests(unittest.TestCase):
             '"persistent_keepalive", &persistent_keepalive',
             '"reserved_base64", &reserved_base64',
             '"warp_license_key", &warp_license_key',
+            '"warp_device_id", &warp_device_id',
+            '"warp_token", &warp_token',
+            '"warp_account_type", &warp_account_type',
         ):
             self.assertIn(field, bean, f"bean must register {field}")
         # Defaults: wgcf MTU 1280, full-tunnel allowed IPs, keepalive 25.
@@ -2289,15 +2292,25 @@ class RepositoryIntegrityTests(unittest.TestCase):
             "warp_status",
             "warp_license_key",
             "warp_register_button",
+            "warp_tos_link",
             "import_conf_button",
         ):
             self.assertIn(f'name="{widget}"', ui, f"edit_wireguard.ui must have {widget}")
         self.assertIn("Not registered", ui)
-        # WARP section shell (Phase A): the Register button is
-        # disabled and says registration arrives in the next step —
-        # Phase B wires it; no button that pretends to work ships.
+        # WARP section (Phase B): the Register button is ENABLED and
+        # wired to `wasla_core warp-register`; the ToS link sits next
+        # to it (registration sends a tos timestamp, and Wasla must
+        # not present itself as affiliated with Cloudflare).
         self.assertIn("Register with Cloudflare", ui)
-        self.assertIn("WARP registration arrives in the next step", ui)
+        self.assertIn("https://www.cloudflare.com/application/terms/", ui)
+        self.assertIn("not affiliated with or endorsed by Cloudflare", ui)
+        self.assertNotIn("WARP registration arrives in the next step", ui)
+        self.assertNotIn("In-app WARP registration is not ready yet", ui)
+        # The disabled-Phase-A button must not survive: no
+        # enabled=false on the register button.
+        reg_btn = ui.index('name="warp_register_button"')
+        reg_segment = ui[reg_btn : reg_btn + 600]
+        self.assertNotIn("<bool>false</bool>", reg_segment)
         # All three sections start collapsed: the dialog must not be
         # too tall (Jana's explicit constraint on the approved mockup).
         for section in ("interface_section", "peer_section", "warp_section"):
@@ -2322,8 +2335,28 @@ class RepositoryIntegrityTests(unittest.TestCase):
             "bean->preshared_key",
             "bean->reserved_base64",
             "bean->warp_license_key",
+            "bean->warp_device_id",
+            "bean->warp_token",
+            "bean->warp_account_type",
         ):
             self.assertIn(fragment, edit, f"editor must map {fragment}")
+        # WARP registration wiring (Phase B): the Register button runs
+        # `wasla_core warp-register` via QProcess and fills the bean
+        # from its stdout JSON; failures show the core's stderr.
+        for fragment in (
+            "warp_register_button",
+            "runWarpRegister",
+            "onWarpRegisterFinished",
+            "warp-register",
+            "QProcess",
+            "readAllStandardError",
+            "refreshWarpStatus",
+            "Registered",
+        ):
+            self.assertIn(fragment, edit, f"editor must wire registration: {fragment}")
+        # The core binary path matches mainwindow's (applicationDirPath
+        # + "/wasla_core").
+        self.assertIn('applicationDirPath() + "/wasla_core"', edit)
         # Section toggles resize the dialog to its content (EditSSH
         # idiom: QMetaObject::invokeMethod(dlg, "resizeToContent")).
         self.assertIn('"resizeToContent"', edit)
@@ -2444,6 +2477,116 @@ class RepositoryIntegrityTests(unittest.TestCase):
             "USYPBZC3B92DQI3SbNDxWXYSjPZn4EzXvlyalNMSfcc=",
         ):
             self.assertIn(key, sample)
+
+    def test_wireguard_warp_registration(self) -> None:
+        # Phase B (in-app WARP registration): the warpx client, the
+        # `warp-register` CLI subcommand, the runtime params, and the
+        # GUI wiring — all pinned here so a later refactor cannot
+        # silently drop the registration path.
+        root = ROOT / "go" / "cmd" / "wasla_core"
+        self.assertTrue((root / "warpx" / "client.go").is_file())
+        self.assertTrue((root / "warpx" / "params.go").is_file())
+        self.assertTrue((root / "warpx" / "params.json").is_file())
+        self.assertTrue((root / "warpx" / "client_test.go").is_file())
+        self.assertTrue((root / "warp_register.go").is_file())
+
+        client = (root / "warpx" / "client.go").read_text(encoding="utf-8")
+        for fragment in (
+            # Local keypair, uTLS Android hello, TLS 1.2 only.
+            "GenerateKeypair",
+            "curve25519",
+            "HelloCustom",
+            "warpClientHelloSpec",
+            "VersionTLS12",
+            # The three calls (+ delete).
+            "Register(",
+            "Refresh(",
+            "BindLicense(",
+            "DeleteDevice(",
+            # v2 register body: no warp_enabled / type.
+            '"tunnel_type"',
+            '"key_type"',
+            # Response mapping incl. client_id -> Reserved.
+            "ReservedBytes",
+            "ResolveEndpoint",
+            "AddressPrefixes",
+            # 429 guidance, not a generic failure.
+            "registrationFailedGuidance",
+            "try importing a wgcf profile instead",
+        ):
+            self.assertIn(fragment, client, f"warpx client must have {fragment}")
+        # The v2 body must not send a `warp_enabled` / `type` field —
+        # check the request struct only (the words appear in the
+        # explanatory comment above it).
+        req = client[client.index("type registerRequest struct") :]
+        req = req[: req.index("}")]
+        self.assertNotIn("warp_enabled", req)
+        self.assertNotIn('"type"', req)
+
+        # Params: embedded defaults exist, override lookup is
+        # documented, and the values match wgcf main (re-verified
+        # 2026-12-06).
+        import json
+
+        params = json.loads((root / "warpx" / "params.json").read_text(encoding="utf-8"))
+        self.assertEqual(params["api_version"], "v0a5641")
+        self.assertEqual(params["base_url"], "https://api.cloudflareclient.com")
+        self.assertEqual(params["user_agent"], "1.1.1.1/6.38.9-5641 (Android 16.0.0)")
+        self.assertEqual(params["cf_client_version"], "a-6.38.9-5641")
+        self.assertEqual(params["tls_spec_name"], "warp-android")
+        params_go = (root / "warpx" / "params.go").read_text(encoding="utf-8")
+        for fragment in (
+            "LoadParams",
+            "warp-params.json",
+            "os.Executable",
+            "UserConfigDir",
+            "go:embed",
+        ):
+            self.assertIn(fragment, params_go, f"params must have {fragment}")
+        # Fake-server-only tests (never the live service).
+        tests = (root / "warpx" / "client_test.go").read_text(encoding="utf-8")
+        for fragment in (
+            "httptest.NewServer",
+            "fakeDeviceJSON",
+            "TestRegisterRequestShape",
+            "TestRegisterResponseParsing",
+            "TestRegisterRateLimited",
+            "TestBindLicenseAndRefreshAndDelete",
+            "TestParamsOverrideLoading",
+            "TestWarpClientHelloSpec",
+        ):
+            self.assertIn(fragment, tests, f"warpx tests must cover {fragment}")
+        # Fake-server-only tests: the tests must never call the live
+        # service (no live base URL anywhere in the test file — the
+        # client always points at the httptest server URL).
+        self.assertIn("srv.URL", tests)
+        self.assertNotIn("https://api.cloudflareclient.com", tests)
+
+        # CLI subcommand: dispatch + usage + stdout-only JSON.
+        main_go = (root / "main.go").read_text(encoding="utf-8")
+        self.assertIn('"warp-register"', main_go)
+        self.assertIn("warpRegisterCLI(os.Args[2:])", main_go)
+        self.assertIn("warp-register [--license-key <key>] [--params <path>] [--model <model>]", main_go)
+        cli = (root / "warp_register.go").read_text(encoding="utf-8")
+        for fragment in (
+            '"license-key"',
+            '"params"',
+            '"model"',
+            '"device_id"',
+            '"endpoint_host"',
+            '"client_id"',
+            '"private_key"',
+            "BindLicense",
+            "ResolveEndpoint",
+        ):
+            self.assertIn(fragment, cli, f"warp-register CLI must have {fragment}")
+
+        # Bean: the registration state fields are stored, never
+        # emitted (the endpoint mapper must not gain warp_* fields).
+        box = (ROOT / "fmt" / "Bean2CoreObj_box.cpp").read_text(encoding="utf-8")
+        self.assertNotIn("warp_device_id", box)
+        self.assertNotIn("warp_token", box)
+        self.assertNotIn("warp_account_type", box)
 
     def test_wireguard_wg_import(self) -> None:
         # The .conf parser must handle the standard [Interface]/[Peer]

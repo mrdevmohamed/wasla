@@ -384,11 +384,8 @@
       </item>
       <item row="3" column="0" colspan="2">
        <widget class="QPushButton" name="warp_register_button">
-        <property name="enabled">
-         <bool>false</bool>
-        </property>
         <property name="toolTip">
-         <string>WARP registration arrives in the next step (Phase B) — import a wgcf profile for now.</string>
+         <string>Register a new WARP device with Cloudflare (fresh keys each time). A license key binds WARP+ to the fresh registration.</string>
         </property>
         <property name="text">
          <string>Register with Cloudflare</string>
@@ -396,12 +393,25 @@
        </widget>
       </item>
       <item row="4" column="0" colspan="2">
+       <widget class="QLabel" name="warp_tos_link">
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+        <property name="openExternalLinks">
+         <bool>true</bool>
+        </property>
+        <property name="text">
+         <string>Registration sends the date you agreed to &lt;a href="https://www.cloudflare.com/application/terms/"&gt;Cloudflare's Terms of Service&lt;/a&gt;. Wasla is not affiliated with or endorsed by Cloudflare.</string>
+        </property>
+       </widget>
+      </item>
+      <item row="5" column="0" colspan="2">
        <widget class="QLabel" name="warp_note">
         <property name="wordWrap">
          <bool>true</bool>
         </property>
         <property name="text">
-         <string>In-app WARP registration is not ready yet (Phase B). For now, register once with wgcf and import the .conf file — or paste the fields by hand.</string>
+         <string>Registers a new WARP device with Cloudflare and fills in the fields above. One click = one registration; if Cloudflare rate-limits (HTTP 429) or changes its API, register once with wgcf and import the .conf file instead. Re-registering creates a fresh device with fresh keys.</string>
         </property>
        </widget>
       </item>
