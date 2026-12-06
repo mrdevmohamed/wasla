@@ -66,6 +66,25 @@ namespace WaslaGui_sub {
             return;
         }
 
+        // WireGuard (.conf profile text — pasted from a file, or fed
+        // by the "Add from WireGuard file" menu action). Detected
+        // BEFORE the multi-line split below, which would shred the
+        // file into single lines. Unknown keys are logged as warnings;
+        // only a file that cannot be a WireGuard profile at all is
+        // rejected (no PrivateKey and no [Peer]).
+        if (WaslaGui_fmt::WireGuardBean::LooksLikeWgText(str)) {
+            auto ent = WaslaGui::ProfileManager::NewProxyEntity("wireguard");
+            QStringList warnings;
+            auto ok = ent->WireGuardBean()->TryParseWgText(str, &warnings);
+            if (!ok) return;
+            for (const auto &warning: warnings) {
+                MW_show_log(QObject::tr("WireGuard import: %1").arg(warning));
+            }
+            WaslaGui::profileManager->AddProfile(ent, gid_add_to);
+            updated_order += ent;
+            return;
+        }
+
         // Multi line
         if (str.count("\n") > 0) {
             auto list = str.split("\n");

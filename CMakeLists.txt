@@ -148,6 +148,7 @@ set(PROJECT_SOURCES
         fmt/Bean2Link.cpp
         fmt/Link2Bean.cpp
         fmt/OpenVPNBean.hpp # openvpn-client endpoint (Phase A)
+        fmt/WireGuardBean.hpp # wireguard endpoint (Phase A)
         fmt/ChainBean.hpp # translate
 
         sub/GroupUpdater.cpp
@@ -201,6 +202,10 @@ set(PROJECT_SOURCES
         ui/edit/edit_openvpn.h
         ui/edit/edit_openvpn.cpp
         ui/edit/edit_openvpn.ui
+
+        ui/edit/edit_wireguard.h
+        ui/edit/edit_wireguard.cpp
+        ui/edit/edit_wireguard.ui
 
         ui/edit/payload_editor.h
         ui/edit/payload_editor.cpp

@@ -1,6 +1,7 @@
 #include "db/ProxyEntity.hpp"
 #include "fmt/includes.h"
 
+#include <QByteArray>
 #include <QRegularExpression>
 
 namespace WaslaGui_fmt {
@@ -556,6 +557,82 @@ namespace WaslaGui_fmt {
         if (block_ipv6) endpoint["block_ipv6"] = true;
         if (route_metric != 0) endpoint["route_metric"] = route_metric;
         if (explicit_exit_notify > 0) endpoint["explicit_exit_notify"] = explicit_exit_notify;
+
+        result.endpoint = endpoint;
+        return result;
+    }
+
+    CoreObjOutboundBuildResult WireGuardBean::BuildCoreObjSingBox() {
+        CoreObjOutboundBuildResult result;
+
+        // sing-box option/wireguard.go (WireGuardEndpointOptions):
+        // `address` (interface prefixes), `private_key`, `peers[]`
+        // (address, port, public_key, pre_shared_key, allowed_ips,
+        // persistent_keepalive_interval, reserved), plus the embedded
+        // DialerOptions (detour). `system: false` selects the gvisor
+        // userspace stack, same as OpenVPN. Only non-empty fields are
+        // emitted, like the OpenVPN mapping. `dns` is display/import
+        // only (no endpoint field) and `warp_license_key` is stored
+        // only (Phase B) — neither is emitted here.
+        if (private_key.trimmed().isEmpty()) {
+            result.error = QObject::tr("WireGuard private key is empty");
+            return result;
+        }
+        if (public_key.trimmed().isEmpty()) {
+            result.error = QObject::tr("WireGuard peer public key is empty");
+            return result;
+        }
+        if (serverAddress.trimmed().isEmpty()) {
+            result.error = QObject::tr("WireGuard server address is empty");
+            return result;
+        }
+        if (serverPort < 1 || serverPort > 65535) {
+            result.error = QObject::tr("WireGuard server port is invalid");
+            return result;
+        }
+        // `reserved` is the 3-byte WARP client_id, base64. An empty
+        // value is a plain generic profile; a non-empty one must
+        // decode to exactly 3 bytes, or the peer is misconfigured.
+        QList<int> reserved;
+        if (!reserved_base64.trimmed().isEmpty()) {
+            auto bytes = QByteArray::fromBase64(reserved_base64.trimmed().toUtf8());
+            if (bytes.isEmpty() || bytes.size() != 3) {
+                result.error = QObject::tr("WireGuard reserved value is invalid (must be 3 bytes, base64)");
+                return result;
+            }
+            for (auto b: bytes) reserved += (unsigned char) b;
+        }
+
+        QJsonObject endpoint{
+            {"type", "wireguard"},
+            {"system", false},
+            {"private_key", private_key.trimmed()},
+        };
+        if (mtu > 0) endpoint["mtu"] = mtu;
+        QJsonArray address;
+        for (const auto &line: addresses.split("\n")) {
+            if (!line.trimmed().isEmpty()) address += line.trimmed();
+        }
+        if (!address.isEmpty()) endpoint["address"] = address;
+
+        QJsonObject peer{
+            {"address", serverAddress.trimmed()},
+            {"port", serverPort},
+            {"public_key", public_key.trimmed()},
+        };
+        if (!preshared_key.trimmed().isEmpty()) peer["pre_shared_key"] = preshared_key.trimmed();
+        QJsonArray allowedIps;
+        for (const auto &ip: allowed_ips.split(",")) {
+            if (!ip.trimmed().isEmpty()) allowedIps += ip.trimmed();
+        }
+        if (!allowedIps.isEmpty()) peer["allowed_ips"] = allowedIps;
+        if (persistent_keepalive > 0) peer["persistent_keepalive_interval"] = persistent_keepalive;
+        if (!reserved.isEmpty()) {
+            QJsonArray reservedJson;
+            for (auto b: reserved) reservedJson += b;
+            peer["reserved"] = reservedJson;
+        }
+        endpoint["peers"] = QJsonArray{peer};
 
         result.endpoint = endpoint;
         return result;

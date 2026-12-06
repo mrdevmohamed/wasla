@@ -2156,11 +2156,24 @@ class RepositoryIntegrityTests(unittest.TestCase):
         self.assertIn("status->usedLocalPorts += ext_mapping_port;", builder)
         self.assertIn("status->usedLocalPorts += ext_socks_port;", builder)
 
-        # The gateway is created only for an OpenVPN hop at index > 0
-        # (a preceding hop detours through it). Standalone OpenVPN,
-        # the outermost hop (index 0), and route targets (single-ent
-        # builds) get no extra listener.
-        self.assertIn('index > 0 && ent->type == "openvpn"', builder)
+        # The gateway is created only for an endpoint hop at index >
+        # 0 (a preceding hop detours through it). Standalone endpoint
+        # profiles, the outermost hop (index 0), and route targets
+        # (single-ent builds) get no extra listener. The check is the
+        # bean-level MapsToEndpoint() (OpenVPN and WireGuard), not a
+        # hardcoded type string — so both endpoint types share the
+        # gateway path and no new type can silently miss it.
+        self.assertIn('index > 0 && ent->bean->MapsToEndpoint()', builder)
+        self.assertEqual(
+            builder.count('index > 0 && ent->bean->MapsToEndpoint()'),
+            2,
+            "both the next-hop tag and the gateway creation must use MapsToEndpoint()",
+        )
+        self.assertNotIn('ent->type == "openvpn"', builder)
+        abstract = (ROOT / "fmt" / "AbstractBean.hpp").read_text(encoding="utf-8")
+        self.assertIn("virtual bool MapsToEndpoint() const { return false; };", abstract)
+        openvpn_bean = (ROOT / "fmt" / "OpenVPNBean.hpp").read_text(encoding="utf-8")
+        self.assertIn("bool MapsToEndpoint() const override { return true; };", openvpn_bean)
         for fragment in (
             'tagOut + "-gw-in"',
             'tagOut + "-gw"',
@@ -2186,6 +2199,344 @@ class RepositoryIntegrityTests(unittest.TestCase):
             builder.index('replaced["detour"] = nextHopTag'),
             builder.index('tagOut + "-gw-in"'),
             "gateway must be created after the past-detour block",
+        )
+
+    def test_wireguard_bean_registered(self) -> None:
+        # Phase A (WireGuard core): the bean must be reachable from
+        # every wiring point, or the type silently becomes an invalid
+        # bean. Mirrors test_openvpn_bean_registered.
+        database = (ROOT / "db" / "Database.cpp").read_text(encoding="utf-8")
+        self.assertIn('type == "wireguard"', database)
+        self.assertIn("new WaslaGui_fmt::WireGuardBean()", database)
+
+        proxy_entity = (ROOT / "db" / "ProxyEntity.hpp").read_text(encoding="utf-8")
+        self.assertIn("class WireGuardBean;", proxy_entity)
+        self.assertIn("WireGuardBean() const", proxy_entity)
+
+        includes = (ROOT / "fmt" / "includes.h").read_text(encoding="utf-8")
+        self.assertIn('#include "WireGuardBean.hpp"', includes)
+
+        bean = (ROOT / "fmt" / "WireGuardBean.hpp").read_text(encoding="utf-8")
+        self.assertIn('QString DisplayType() override { return "WireGuard"; };', bean)
+        self.assertIn("bool MapsToEndpoint() const override { return true; };", bean)
+        # Default port 51820, not the AbstractBean default (1080).
+        self.assertIn("serverPort = 51820;", bean)
+        for field in (
+            '"private_key", &private_key',
+            '"addresses", &addresses',
+            '"dns", &dns',
+            '"mtu", &mtu',
+            '"public_key", &public_key',
+            '"preshared_key", &preshared_key',
+            '"allowed_ips", &allowed_ips',
+            '"persistent_keepalive", &persistent_keepalive',
+            '"reserved_base64", &reserved_base64',
+            '"warp_license_key", &warp_license_key',
+        ):
+            self.assertIn(field, bean, f"bean must register {field}")
+        # Defaults: wgcf MTU 1280, full-tunnel allowed IPs, keepalive 25.
+        self.assertIn("int mtu = 1280;", bean)
+        self.assertIn('QString allowed_ips = "0.0.0.0/0, ::/0";', bean)
+        self.assertIn("int persistent_keepalive = 25;", bean)
+
+    def test_wireguard_editor_dialog(self) -> None:
+        # Phase A (WireGuard editor): the profile opens in its own
+        # editor (PR #30 SSH-editor style: collapsible sections,
+        # only relevant fields shown), the type is offered when
+        # creating a profile, and onStart/onEnd map every bean field
+        # — so an imported profile round-trips through the editor
+        # unchanged. Mirrors test_openvpn_editor_dialog.
+        for name in (
+            "edit_wireguard.h",
+            "edit_wireguard.cpp",
+            "edit_wireguard.ui",
+        ):
+            self.assertTrue(
+                (ROOT / "ui" / "edit" / name).is_file(), f"ui/edit/{name} must exist"
+            )
+        self.assertIn("ui/edit/edit_wireguard.h", self.cmake)
+        self.assertIn("ui/edit/edit_wireguard.cpp", self.cmake)
+        self.assertIn("ui/edit/edit_wireguard.ui", self.cmake)
+
+        dialog = (ROOT / "ui" / "edit" / "dialog_edit_profile.cpp").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('#include "ui/edit/edit_wireguard.h"', dialog)
+        self.assertIn('LOAD_TYPE("wireguard")', dialog)
+        self.assertIn('type == "wireguard"', dialog)
+        self.assertIn("new EditWireGuard(this)", dialog)
+
+        ui = (ROOT / "ui" / "edit" / "edit_wireguard.ui").read_text(encoding="utf-8")
+        for widget in (
+            "interface_section_toggle",
+            "interface_section",
+            "private_key",
+            "generate_key_button",
+            "addresses",
+            "dns",
+            "mtu",
+            "peer_section_toggle",
+            "peer_section",
+            "public_key",
+            "peer_endpoint_host",
+            "peer_endpoint_port",
+            "allowed_ips",
+            "persistent_keepalive",
+            "preshared_key",
+            "reserved_base64",
+            "warp_section_toggle",
+            "warp_section",
+            "warp_status",
+            "warp_license_key",
+            "warp_register_button",
+            "import_conf_button",
+        ):
+            self.assertIn(f'name="{widget}"', ui, f"edit_wireguard.ui must have {widget}")
+        self.assertIn("Not registered", ui)
+        # WARP section shell (Phase A): the Register button is
+        # disabled and says registration arrives in the next step —
+        # Phase B wires it; no button that pretends to work ships.
+        self.assertIn("Register with Cloudflare", ui)
+        self.assertIn("WARP registration arrives in the next step", ui)
+        # All three sections start collapsed: the dialog must not be
+        # too tall (Jana's explicit constraint on the approved mockup).
+        for section in ("interface_section", "peer_section", "warp_section"):
+            toggle = ui.index(f'name="{section}_toggle"')
+            body = ui.index(f'name="{section}"')
+            self.assertLess(toggle, body)
+            segment = ui[toggle:body]
+            self.assertIn("<bool>false</bool>", segment, f"{section} must start collapsed")
+
+        edit = (ROOT / "ui" / "edit" / "edit_wireguard.cpp").read_text(encoding="utf-8")
+        self.assertIn("ent->WireGuardBean()", edit)
+        for fragment in (
+            "bean->private_key",
+            "bean->addresses",
+            "bean->dns",
+            "bean->mtu",
+            "bean->public_key",
+            "bean->serverAddress",
+            "bean->serverPort",
+            "bean->allowed_ips",
+            "bean->persistent_keepalive",
+            "bean->preshared_key",
+            "bean->reserved_base64",
+            "bean->warp_license_key",
+        ):
+            self.assertIn(fragment, edit, f"editor must map {fragment}")
+        # Section toggles resize the dialog to its content (EditSSH
+        # idiom: QMetaObject::invokeMethod(dlg, "resizeToContent")).
+        self.assertIn('"resizeToContent"', edit)
+        self.assertIn("QMetaObject::invokeMethod(dlg, \"resizeToContent\", Qt::DirectConnection)", edit)
+        # The .conf import button parses via TryParseWgText and
+        # refills the fields.
+        self.assertIn("TryParseWgText", edit)
+        self.assertIn("import_conf_button", edit)
+        # The Generate button makes a fresh 32-byte base64 key.
+        self.assertIn("QByteArray bytes(32, 0)", edit)
+        self.assertIn("toBase64()", edit)
+
+        # Chain UI: the chain editor only excludes chains themselves,
+        # so a WireGuard profile can already be picked as a member —
+        # the select-mode picker has no type filter either.
+        chain = (ROOT / "ui" / "edit" / "edit_chain.cpp").read_text(encoding="utf-8")
+        self.assertIn('_ent->type != "chain"', chain)
+        self.assertNotIn("wireguard", chain)
+
+    def test_wireguard_endpoint_mapping(self) -> None:
+        # The bean must map to exactly the sing-box wireguard
+        # endpoint shape (DESIGN.md §5): type wireguard, system
+        # false, mtu, address list, private_key, one peer with
+        # address/port/public_key/allowed_ips/keepalive/reserved/
+        # pre_shared_key. DNS and the WARP license key are stored
+        # only and must never be emitted.
+        box = (ROOT / "fmt" / "Bean2CoreObj_box.cpp").read_text(encoding="utf-8")
+        emit = re.search(
+            r"(?ms)WireGuardBean::BuildCoreObjSingBox\(\)(.*?)" r"\n    \}\n\} // namespace",
+            box,
+        )
+        self.assertIsNotNone(emit, "WireGuardBean::BuildCoreObjSingBox must exist")
+        body = emit.group(1)
+        for fragment in (
+            '"type", "wireguard"',
+            '{"system", false}',
+            'endpoint["mtu"]',
+            'endpoint["address"] = address',
+            '{"private_key", private_key.trimmed()}',
+            'endpoint["peers"]',
+            'peer["allowed_ips"]',
+            'peer["persistent_keepalive_interval"]',
+            'peer["reserved"]',
+            'peer["pre_shared_key"]',
+        ):
+            self.assertIn(fragment, body, f"mapper must emit {fragment}")
+        # Validation: empty keys, bad port, invalid reserved.
+        for fragment in (
+            "WireGuard private key is empty",
+            "WireGuard peer public key is empty",
+            "WireGuard server address is empty",
+            "WireGuard server port is invalid",
+            "WireGuard reserved value is invalid",
+        ):
+            self.assertIn(fragment, body, f"mapper must validate: {fragment}")
+        # Reserved must decode to exactly 3 bytes (WARP client_id).
+        self.assertIn("bytes.size() != 3", body)
+        # DNS / license key are stored only, never emitted.
+        self.assertNotIn('endpoint["dns"]', body)
+        self.assertNotIn('endpoint["warp_license_key"]', body)
+        self.assertNotIn('"warp_license_key"', body)
+
+    def test_wireguard_endpoint_json_shape(self) -> None:
+        # The wgcf-style config (PrivateKey, v4+v6 addresses, DNS,
+        # MTU 1280, peer public key, engage endpoint :2408, full
+        # AllowedIPs, keepalive 25, 3-byte reserved) must map to
+        # exactly this wireguard endpoint object.
+        import json
+
+        sample = json.loads(
+            (ROOT / "test" / "wireguard-endpoint-sample.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        endpoints = sample["endpoints"]
+        self.assertEqual(len(endpoints), 1)
+        endpoint = endpoints[0]
+        self.assertEqual(
+            endpoint,
+            {
+                "type": "wireguard",
+                "tag": "proxy",
+                "system": False,
+                "mtu": 1280,
+                "address": ["172.16.0.2/32", "2606:4700:110:8f81::2/128"],
+                "private_key": "ffdTjAfoq9WBtKx5+cxikP0y1bskGaml0fsdYR3Wnsg=",
+                "peers": [
+                    {
+                        "address": "engage.cloudflareclient.com",
+                        "port": 2408,
+                        "public_key": "xxdd/cZKm5WkloqxSuQCNAkPryipez+qVMFyosy+YwU=",
+                        "allowed_ips": ["0.0.0.0/0", "::/0"],
+                        "persistent_keepalive_interval": 25,
+                        "reserved": [1, 2, 3],
+                        "pre_shared_key": "USYPBZC3B92DQI3SbNDxWXYSjPZn4EzXvlyalNMSfcc=",
+                    }
+                ],
+            },
+        )
+        # No DNS: sing-box has no DNS field on the endpoint. No
+        # license key: stored only, never emitted.
+        self.assertNotIn("dns", endpoint)
+        self.assertNotIn("warp_license_key", endpoint)
+        # The endpoint is the default route target.
+        self.assertEqual(sample["route"]["final"], "proxy")
+
+    def test_wireguard_endpoint_sample_has_no_real_credentials(self) -> None:
+        # The sample's keys are fresh random bytes generated for this
+        # test file only — never registered anywhere, never a real
+        # device key. They are pinned here by value so a real key can
+        # never slip in unnoticed.
+        sample = (ROOT / "test" / "wireguard-endpoint-sample.json").read_text(
+            encoding="utf-8"
+        )
+        for key in (
+            "ffdTjAfoq9WBtKx5+cxikP0y1bskGaml0fsdYR3Wnsg=",
+            "xxdd/cZKm5WkloqxSuQCNAkPryipez+qVMFyosy+YwU=",
+            "USYPBZC3B92DQI3SbNDxWXYSjPZn4EzXvlyalNMSfcc=",
+        ):
+            self.assertIn(key, sample)
+
+    def test_wireguard_wg_import(self) -> None:
+        # The .conf parser must handle the standard [Interface]/[Peer]
+        # keys, warn (never hard-fail) on unknown keys, and reject
+        # only text that cannot be a WireGuard profile at all.
+        link2bean = (ROOT / "fmt" / "Link2Bean.cpp").read_text(encoding="utf-8")
+        parse = re.search(
+            r"(?ms)WireGuardBean::TryParseWgText\(.*?\n    \}",
+            link2bean,
+        )
+        self.assertIsNotNone(parse, "WireGuardBean::TryParseWgText must exist")
+        body = parse.group(0)
+        for fragment in (
+            '"PrivateKey"',
+            '"Address"',
+            '"DNS"',
+            '"MTU"',
+            '"PublicKey"',
+            '"AllowedIPs"',
+            '"Endpoint"',
+            '"PersistentKeepalive"',
+            '"PresharedKey"',
+            '"Reserved"',
+            "[Interface]",
+            "[Peer]",
+            "No PrivateKey and no [Peer] section found",
+            "Unknown key",
+        ):
+            self.assertIn(fragment, body, f"parser must handle {fragment}")
+
+        detector = re.search(
+            r"(?ms)WireGuardBean::LooksLikeWgText\(.*?\n    \}",
+            link2bean,
+        )
+        self.assertIsNotNone(detector, "WireGuardBean::LooksLikeWgText must exist")
+        self.assertIn('"[Interface]"', detector.group(0))
+        self.assertIn('"[Peer]"', detector.group(0))
+
+        # Import wiring: paste path + file menu action.
+        updater = (ROOT / "sub" / "GroupUpdater.cpp").read_text(encoding="utf-8")
+        self.assertIn("LooksLikeWgText", updater)
+        self.assertIn("TryParseWgText", updater)
+        self.assertIn('NewProxyEntity("wireguard")', updater)
+
+        ui = (ROOT / "ui" / "mainwindow.ui").read_text(encoding="utf-8")
+        self.assertIn("menu_add_from_wg_file", ui)
+        mainwindow = (ROOT / "ui" / "mainwindow.cpp").read_text(encoding="utf-8")
+        self.assertIn("on_menu_add_from_wg_file_triggered", mainwindow)
+        self.assertIn("getOpenFileName", mainwindow)
+        self.assertIn("*.conf", mainwindow)
+
+    def test_wireguard_chain_route(self) -> None:
+        # Chain + route (Jana's requirement): a WireGuard profile is
+        # a first-class chain member and route target via the same
+        # endpoint path OpenVPN uses — no type-specific branches.
+        builder = (ROOT / "db" / "ConfigBuilder.cpp").read_text(encoding="utf-8")
+        # Both endpoint decisions use the bean-level predicate.
+        self.assertEqual(
+            builder.count('index > 0 && ent->bean->MapsToEndpoint()'),
+            2,
+            "next-hop tag and gateway creation must both use MapsToEndpoint()",
+        )
+        # No hardcoded wireguard type check anywhere in the builder.
+        self.assertNotIn('ent->type == "wireguard"', builder)
+        # Host -> Profile routing is type-agnostic: BuildHostProfileRoutes
+        # builds any profile (or chain) via BuildChainInternal under
+        # route-<id> / route-<chainId>-<memberId>, rule at the head tag.
+        self.assertIn("BuildHostProfileRoutes", builder)
+        self.assertIn('"route-" + Int2String(profileId)', builder)
+        self.assertIn('auto prefix = "route-" + Int2String(profileId);', builder)
+
+        # The route picker offers every profile in the group (only
+        # chains get special handling: eligible when a member exists).
+        routes = (ROOT / "ui" / "dialog_manage_routes.cpp").read_text(encoding="utf-8")
+        self.assertIn("eligibleHostRouteProfiles", routes)
+        self.assertNotIn("wireguard", routes)
+        self.assertNotIn("openvpn", routes)
+
+        # The chain editor only excludes chains themselves.
+        chain = (ROOT / "ui" / "edit" / "edit_chain.cpp").read_text(encoding="utf-8")
+        self.assertIn('_ent->type != "chain"', chain)
+        self.assertNotIn("wireguard", chain)
+
+    def test_wireguard_build_tag(self) -> None:
+        # wasla_core must be built with with_wireguard: without it the
+        # endpoint registry is a stub that fails at runtime. The tag
+        # was already in the list (DESIGN.md §2.2) — pin it so it can
+        # never be dropped silently.
+        build_go = (ROOT / "libs" / "build_go.sh").read_text(encoding="utf-8")
+        self.assertIn("with_wireguard", build_go)
+        self.assertIn(
+            "with_clash_api,with_gvisor,with_quic,with_wireguard,with_openvpn,with_utls",
+            build_go,
         )
 
     def test_query_stats_returns_reset_delta(self) -> None:

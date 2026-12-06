@@ -567,6 +567,7 @@
     <addaction name="menu_add_from_input"/>
     <addaction name="menu_add_from_clipboard"/>
     <addaction name="menu_add_from_ovpn_file"/>
+    <addaction name="menu_add_from_wg_file"/>
     <addaction name="separator"/>
     <addaction name="menu_start"/>
     <addaction name="menu_stop"/>
@@ -646,6 +647,11 @@
   <action name="menu_add_from_ovpn_file">
    <property name="text">
     <string>Add OpenVPN profile from file...</string>
+   </property>
+  </action>
+  <action name="menu_add_from_wg_file">
+   <property name="text">
+    <string>Add WireGuard profile from file...</string>
    </property>
   </action>
   <action name="menu_delete">

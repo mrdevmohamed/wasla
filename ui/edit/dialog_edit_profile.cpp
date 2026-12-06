@@ -11,6 +11,7 @@
 #include "ui/edit/edit_custom.h"
 #include "ui/edit/edit_ssh.h"
 #include "ui/edit/edit_openvpn.h"
+#include "ui/edit/edit_wireguard.h"
 
 #include "fmt/includes.h"
 #include "fmt/Preset.hpp"
@@ -131,6 +132,7 @@ DialogEditProfile::DialogEditProfile(const QString &_type, int profileOrGroupId,
         LOAD_TYPE("tuic")
         LOAD_TYPE("ssh")
         LOAD_TYPE("openvpn")
+        LOAD_TYPE("wireguard")
         ui->type->addItem(tr("Custom (%1 outbound)").arg(software_core_name), "internal");
         ui->type->addItem(tr("Custom (%1 config)").arg(software_core_name), "internal-full");
         ui->type->addItem(tr("Custom (Extra Core)"), "custom");
@@ -254,6 +256,15 @@ void DialogEditProfile::typeSelected(const QString &newType) {
         // the dialog hides the right panel automatically, like SSH.
         // The server address/port at the top are the first remote.
         auto _innerWidget = new EditOpenVPN(this);
+        innerWidget = _innerWidget;
+        innerEditor = _innerWidget;
+    } else if (type == "wireguard") {
+        // No right-side stream settings either: WireGuardBean has no
+        // V2Ray transport (GetStreamSettings() returns nullptr), so
+        // the dialog hides the right panel automatically, like SSH
+        // and OpenVPN. The server address/port at the top are the
+        // peer endpoint.
+        auto _innerWidget = new EditWireGuard(this);
         innerWidget = _innerWidget;
         innerEditor = _innerWidget;
     } else if (type == "custom" || type == "internal" || type == "internal-full") {

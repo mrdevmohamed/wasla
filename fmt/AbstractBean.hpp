@@ -10,7 +10,8 @@ namespace WaslaGui_fmt {
     public:
         QJsonObject outbound;
         // Endpoint object for beans that map to a sing-box endpoint
-        // instead of an outbound (OpenVPN: `openvpn-client`).
+        // instead of an outbound (OpenVPN: `openvpn-client`,
+        // WireGuard: `wireguard`).
         // ConfigBuilder puts it in the top-level `endpoints` array
         // under the same tag scheme as outbounds; `outbound` stays
         // empty for such beans. Empty for most beans.
@@ -63,6 +64,12 @@ namespace WaslaGui_fmt {
         virtual QString DisplayCoreType() { return software_core_name; };
 
         virtual QString DisplayType() { return {}; };
+
+        // Whether this bean maps to a sing-box endpoint instead of an
+        // outbound (OpenVPN, WireGuard). ConfigBuilder uses it for the
+        // chain SOCKS-gateway / next-hop-tag decisions; false for
+        // ordinary outbound beans.
+        virtual bool MapsToEndpoint() const { return false; };
 
         virtual QString DisplayTypeAndName();
 

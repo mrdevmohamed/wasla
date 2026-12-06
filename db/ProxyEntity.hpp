@@ -24,6 +24,8 @@ namespace WaslaGui_fmt {
     class SSHBean;
 
     class OpenVPNBean;
+
+    class WireGuardBean;
 }; // namespace WaslaGui_fmt
 
 namespace WaslaGui {
@@ -83,6 +85,10 @@ namespace WaslaGui {
 
         [[nodiscard]] WaslaGui_fmt::OpenVPNBean *OpenVPNBean() const {
             return (WaslaGui_fmt::OpenVPNBean *) bean.get();
+        };
+
+        [[nodiscard]] WaslaGui_fmt::WireGuardBean *WireGuardBean() const {
+            return (WaslaGui_fmt::WireGuardBean *) bean.get();
         };
     };
 } // namespace WaslaGui
