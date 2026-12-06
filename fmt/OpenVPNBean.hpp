@@ -138,6 +138,10 @@ namespace WaslaGui_fmt {
 
         QString DisplayType() override { return "OpenVPN"; };
 
+        // This bean maps to a sing-box endpoint, not an outbound
+        // (see ConfigBuilder::BuildChainInternal).
+        bool MapsToEndpoint() const override { return true; };
+
         CoreObjOutboundBuildResult BuildCoreObjSingBox() override;
 
         // Parse a .ovpn profile file's text into this bean. Unknown

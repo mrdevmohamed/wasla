@@ -1116,6 +1116,23 @@ void MainWindow::on_menu_add_from_ovpn_file_triggered() {
     WaslaGui_sub::groupUpdater->AsyncUpdate(text);
 }
 
+void MainWindow::on_menu_add_from_wg_file_triggered() {
+    // WireGuard file import (Phase A): read the .conf profile and
+    // feed its text through the same import path as clipboard paste
+    // — the .conf detector in RawUpdater::update does the parsing.
+    // Private keys stay in the profile store, never in a link.
+    auto fn = QFileDialog::getOpenFileName(this, tr("Import WireGuard profile"), QDir::homePath(),
+                                           tr("WireGuard profiles (*.conf);;All files (*)"), nullptr,
+                                           QFileDialog::Option::ReadOnly);
+    if (fn.isEmpty()) return;
+    auto text = ReadFileText(fn);
+    if (text.isEmpty()) {
+        MessageBoxWarning(tr("Import WireGuard profile"), tr("Could not read %1").arg(fn));
+        return;
+    }
+    WaslaGui_sub::groupUpdater->AsyncUpdate(text);
+}
+
 void MainWindow::on_menu_clone_triggered() {
     auto ents = get_now_selected_list();
     if (ents.isEmpty()) return;

@@ -802,4 +802,147 @@ namespace WaslaGui_fmt {
         return true;
     }
 
+    bool WireGuardBean::LooksLikeWgText(const QString &text) {
+        if (!text.contains('\n')) return false;
+        bool hasInterface = false;
+        bool hasPeer = false;
+        bool hasPrivateKey = false;
+        for (const auto &rawLine: text.split("\n")) {
+            auto line = rawLine.trimmed();
+            if (line == "[Interface]") hasInterface = true;
+            if (line == "[Peer]") hasPeer = true;
+            if (line.startsWith("PrivateKey")) hasPrivateKey = true;
+        }
+        // A WireGuard .conf has both sections; a lone [Interface]
+        // with a PrivateKey (e.g. a wgcf fragment) is one too.
+        return (hasInterface && hasPeer) || (hasInterface && hasPrivateKey);
+    }
+
+    bool WireGuardBean::TryParseWgText(const QString &text, QStringList *warnings) {
+        auto warn = [&](const QString &message) {
+            if (warnings != nullptr) *warnings += message;
+        };
+        auto fail = [&](const QString &message) {
+            warn(message);
+            return false;
+        };
+
+        // Standard WireGuard .conf: [Interface] / [Peer] sections,
+        // `Key = value` lines, `#`/`;` comments. A key may appear in
+        // either section only where it belongs; a misplaced key is a
+        // warning, never a hard fail. Multiple Address / AllowedIPs /
+        // DNS lines accumulate. Unknown keys are warnings, never a
+        // hard fail — only a file with no PrivateKey and no Peer at
+        // all is rejected.
+        QString section;
+        QStringList interfaceAddresses;
+        QStringList interfaceDns;
+        QStringList peerAllowedIps;
+        bool hasPrivateKey = false;
+        bool hasPeer = false;
+        // Endpoint may be "host:port" or "host" (port defaults to
+        // 51820); IPv6 hosts may be bracketed ([::1]:51820).
+        auto parseEndpoint = [&](const QString &value) {
+            auto v = value.trimmed();
+            if (v.isEmpty()) return;
+            QString host;
+            int port = 51820;
+            if (v.startsWith('[')) {
+                auto close = v.indexOf(']');
+                if (close > 0) {
+                    host = v.mid(1, close - 1);
+                    auto rest = v.mid(close + 1);
+                    if (rest.startsWith(':')) port = rest.mid(1).toInt();
+                } else {
+                    host = v;
+                }
+            } else if (v.count(':') == 1) {
+                host = v.section(':', 0, 0);
+                port = v.section(':', 1).toInt();
+            } else {
+                host = v;
+            }
+            if (!host.isEmpty()) serverAddress = host;
+            if (port > 0 && port <= 65535) serverPort = port;
+        };
+
+        for (const auto &rawLine: text.split("\n")) {
+            auto line = rawLine.trimmed();
+            if (line.isEmpty() || line.startsWith('#') || line.startsWith(';')) continue;
+            if (line.startsWith('[') && line.endsWith(']')) {
+                section = line.mid(1, line.size() - 2).trimmed().toLower();
+                if (section != "interface" && section != "peer") {
+                    warn(QObject::tr("Unknown section '[%1]' in WireGuard file was skipped").arg(section));
+                }
+                continue;
+            }
+            auto eq = line.indexOf('=');
+            if (eq < 0) {
+                warn(QObject::tr("Line '%1' in WireGuard file was skipped (no '=')").arg(line));
+                continue;
+            }
+            auto key = line.left(eq).trimmed();
+            auto value = line.mid(eq + 1).trimmed();
+            // Strip an inline trailing comment ("Key = value # note").
+            auto hash = value.indexOf(" #");
+            if (hash >= 0) value = value.left(hash).trimmed();
+
+            if (section == "interface") {
+                if (key == "PrivateKey") {
+                    private_key = value;
+                    hasPrivateKey = true;
+                } else if (key == "Address") {
+                    interfaceAddresses += value;
+                } else if (key == "DNS") {
+                    interfaceDns += value;
+                } else if (key == "MTU") {
+                    mtu = value.toInt();
+                } else if (key == "ListenPort") {
+                    // A client profile never listens; stored as a
+                    // warning only, never emitted.
+                    warn(QObject::tr("ListenPort is not used for a client profile and was skipped"));
+                } else if (key == "PreUp" || key == "PreDown" || key == "PostUp" || key == "PostDown" ||
+                           key == "SaveConfig" || key == "Table" || key == "FwMark") {
+                    warn(QObject::tr("'%1' is not supported in this version and was skipped").arg(key));
+                } else {
+                    warn(QObject::tr("Unknown key '%1' in WireGuard file was skipped").arg(key));
+                }
+                continue;
+            }
+            if (section == "peer") {
+                hasPeer = true;
+                if (key == "PublicKey") {
+                    public_key = value;
+                } else if (key == "AllowedIPs") {
+                    peerAllowedIps += value;
+                } else if (key == "Endpoint") {
+                    parseEndpoint(value);
+                } else if (key == "PersistentKeepalive") {
+                    persistent_keepalive = value.toInt();
+                } else if (key == "PresharedKey") {
+                    preshared_key = value;
+                } else if (key == "Reserved") {
+                    // wgcf writes the WARP client_id here as base64.
+                    reserved_base64 = value;
+                } else {
+                    warn(QObject::tr("Unknown key '%1' in WireGuard file was skipped").arg(key));
+                }
+                continue;
+            }
+            // A key before any section header.
+            warn(QObject::tr("Key '%1' outside any section in WireGuard file was skipped").arg(key));
+        }
+
+        if (!hasPrivateKey && !hasPeer) {
+            return fail(QObject::tr("No PrivateKey and no [Peer] section found in WireGuard file"));
+        }
+
+        addresses = interfaceAddresses.join("\n");
+        dns = interfaceDns.join(", ");
+        // Keep the bean default ("0.0.0.0/0, ::/0") when the file
+        // lists no AllowedIPs at all.
+        if (!peerAllowedIps.isEmpty()) allowed_ips = peerAllowedIps.join(", ");
+        return true;
+    }
+
 } // namespace WaslaGui_fmt

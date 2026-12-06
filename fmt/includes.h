@@ -10,3 +10,4 @@
 #include "CustomBean.hpp"
 #include "SSHBean.hpp"
 #include "OpenVPNBean.hpp"
+#include "WireGuardBean.hpp"
