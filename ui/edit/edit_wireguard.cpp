@@ -7,9 +7,15 @@
 // include guard and is included exactly once via main/WaslaGui.hpp
 // (ReadFileText comes through that chain).
 
+#include <QApplication>
+#include <QFile>
 #include <QFileDialog>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMessageBox>
 #include <QMetaObject>
+#include <QProcess>
 #include <QRandomGenerator>
 #include <QToolButton>
 
@@ -44,6 +50,11 @@ EditWireGuard::EditWireGuard(QWidget *parent) : QWidget(parent), ui(new Ui::Edit
         for (int i = 0; i < bytes.size(); i++) bytes[i] = (char) rng->generate();
         ui->private_key->setText(QString::fromUtf8(bytes.toBase64()));
     });
+
+    // WARP registration (Phase B): one click = one fresh device.
+    // Runs async (see runWarpRegister) so the dialog stays usable
+    // while the API answers.
+    connect(ui->warp_register_button, &QPushButton::clicked, this, [=] { runWarpRegister(); });
 
     // Peer endpoint <-> dialog top fields, two-way (connected in
     // onStart, once — onStart runs again after a .conf import).
@@ -127,6 +138,109 @@ void EditWireGuard::syncEndpointToDialog() {
     m_syncingEndpoint = false;
 }
 
+void EditWireGuard::refreshWarpStatus() {
+    auto bean = this->ent->WireGuardBean();
+    if (!bean->warp_device_id.isEmpty()) {
+        auto type = bean->warp_account_type.toLower();
+        auto label = (type == "plus" || type == "unlimited") ? tr("Plus") : tr("Free");
+        ui->warp_status->setText(tr("Registered \u2713 \u2014 %1").arg(label));
+        ui->warp_register_button->setText(tr("Re-register with Cloudflare"));
+    } else {
+        ui->warp_status->setText(tr("Not registered"));
+        ui->warp_register_button->setText(tr("Register with Cloudflare"));
+    }
+}
+
+void EditWireGuard::runWarpRegister() {
+    if (m_warpProcess != nullptr) return; // already registering
+    // The core binary sits next to the GUI binary (same path as
+    // ui/mainwindow.cpp:391); ".exe" on Windows.
+    auto corePath = QApplication::applicationDirPath() + "/wasla_core";
+    if (!QFile::exists(corePath)) corePath += ".exe";
+    if (!QFile::exists(corePath)) {
+        QMessageBox::warning(this, tr("Register with Cloudflare"),
+                             tr("wasla_core was not found next to the app (%1)").arg(corePath));
+        return;
+    }
+    QStringList args{"warp-register"};
+    // A license key is ALWAYS bound to the fresh registration, before
+    // the device ever connects (the Cloudflare-side WARP+ bug:
+    // binding a key to an already-connected account does not work).
+    auto license = ui->warp_license_key->text().trimmed();
+    if (!license.isEmpty()) args << "--license-key" << license;
+
+    m_warpProcess = new QProcess(this);
+    connect(m_warpProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [=](int exitCode, QProcess::ExitStatus exitStatus) { onWarpRegisterFinished(exitCode, exitStatus); });
+    ui->warp_register_button->setEnabled(false);
+    ui->warp_status->setText(tr("Registering\u2026"));
+    m_warpProcess->start(corePath, args);
+    if (!m_warpProcess->waitForStarted(5000)) {
+        auto *proc = m_warpProcess;
+        m_warpProcess = nullptr;
+        ui->warp_register_button->setEnabled(true);
+        refreshWarpStatus();
+        QMessageBox::warning(this, tr("Register with Cloudflare"),
+                             tr("Could not start wasla_core: %1").arg(proc->errorString()));
+        proc->deleteLater();
+    }
+}
+
+void EditWireGuard::onWarpRegisterFinished(int exitCode, QProcess::ExitStatus exitStatus) {
+    auto *proc = m_warpProcess;
+    m_warpProcess = nullptr;
+    ui->warp_register_button->setEnabled(true);
+    if (proc == nullptr) return;
+    auto stdoutData = proc->readAllStandardOutput();
+    auto stderrText = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+    proc->deleteLater();
+
+    if (exitStatus != QProcess::NormalExit || exitCode != 0) {
+        // Show the core's stderr in the editor: it names the likely
+        // cause (429 rate-limit, or Cloudflare changed its API) and
+        // the wgcf-import fallback — a generic failure would hide it.
+        refreshWarpStatus();
+        QMessageBox::warning(this, tr("Register with Cloudflare"),
+                             stderrText.isEmpty() ? tr("Registration failed (wasla_core exited with code %1)").arg(exitCode)
+                                                 : stderrText);
+        return;
+    }
+    auto doc = QJsonDocument::fromJson(stdoutData);
+    if (!doc.isObject()) {
+        refreshWarpStatus();
+        QMessageBox::warning(this, tr("Register with Cloudflare"),
+                             tr("wasla_core returned unparsable output"));
+        return;
+    }
+    auto obj = doc.object();
+    auto bean = this->ent->WireGuardBean();
+    // Fill the bean from the registration result (fresh keys every
+    // run — re-registering replaces the device identity entirely).
+    bean->private_key = obj["private_key"].toString();
+    bean->public_key = obj["peer_public_key"].toString();
+    QStringList addresses;
+    for (const auto &v : obj["addresses"].toArray()) addresses << v.toString();
+    bean->addresses = addresses.join("\n");
+    bean->serverAddress = obj["endpoint_host"].toString();
+    bean->serverPort = obj["endpoint_port"].toInt(2408);
+    bean->reserved_base64 = obj["client_id"].toString();
+    bean->warp_device_id = obj["device_id"].toString();
+    bean->warp_token = obj["token"].toString();
+    bean->warp_account_type = obj["account_type"].toString();
+    bean->warp_license_key = ui->warp_license_key->text().trimmed();
+    // wgcf-profile DNS: the tunnel carries 1.1.1.1 unless the user
+    // already set a DNS value.
+    if (bean->dns.isEmpty()) bean->dns = "1.1.1.1";
+    if (bean->mtu <= 0) bean->mtu = 1280;
+    if (bean->allowed_ips.isEmpty()) bean->allowed_ips = "0.0.0.0/0, ::/0";
+    if (bean->persistent_keepalive <= 0) bean->persistent_keepalive = 25;
+    onStart(this->ent);
+    syncEndpointFromDialog();
+    QMessageBox::information(this, tr("Register with Cloudflare"),
+                             tr("Registered \u2014 %1. Save the profile to keep the new device.")
+                                 .arg(bean->warp_account_type == "plus" ? tr("WARP+") : tr("free WARP")));
+}
+
 void EditWireGuard::onStart(std::shared_ptr<WaslaGui::ProxyEntity> _ent) {
     this->ent = _ent;
     auto bean = this->ent->WireGuardBean();
@@ -144,10 +258,11 @@ void EditWireGuard::onStart(std::shared_ptr<WaslaGui::ProxyEntity> _ent) {
     ui->preshared_key->setText(bean->preshared_key);
     ui->reserved_base64->setText(bean->reserved_base64);
 
-    // WARP section (Phase A shell — Phase B wires registration):
-    // the status is always "Not registered" for now, the license
-    // key round-trips, and the Register button stays disabled.
-    ui->warp_status->setText(tr("Not registered"));
+    // WARP section (Phase B): the status reflects the stored
+    // registration (if any), the license key round-trips, and the
+    // Register button runs `wasla_core warp-register` — re-register
+    // after a successful registration makes a fresh device.
+    refreshWarpStatus();
     ui->warp_license_key->setText(bean->warp_license_key);
 
     if (!m_endpointSyncConnected && get_edit_dialog) {
@@ -186,5 +301,9 @@ bool EditWireGuard::onEnd() {
     bean->reserved_base64 = ui->reserved_base64->text().trimmed();
 
     bean->warp_license_key = ui->warp_license_key->text().trimmed();
+    // warp_device_id / warp_token / warp_account_type have no UI
+    // fields: onWarpRegisterFinished writes them straight to the
+    // bean, and onEnd leaves them untouched, so saving without
+    // registering never clears a stored device.
     return true;
 }

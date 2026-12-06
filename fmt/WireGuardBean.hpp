@@ -43,8 +43,18 @@ namespace WaslaGui_fmt {
         int persistent_keepalive = 25;
         // 3-byte WARP client_id, base64; empty for generic WireGuard.
         QString reserved_base64 = "";
-        // WARP+ license key, stored only — never emitted (Phase B).
+        // WARP+ license key, stored only — never emitted (Phase B
+        // binds it at registration time via wasla_core warp-register).
         QString warp_license_key = "";
+        // WARP registration state (Phase B): the device/account ID
+        // and access token returned by POST /reg, and the account
+        // type ("free"/"plus"). Stored only, never emitted — the
+        // endpoint is built from the keys/addresses above. Secrets
+        // like the SSH passwords: never logged, never in PRs or
+        // screenshots.
+        QString warp_device_id = "";
+        QString warp_token = "";
+        QString warp_account_type = "";
 
         WireGuardBean() : AbstractBean(0) {
             // WireGuard default port, not the AbstractBean default (1080).
@@ -59,6 +69,9 @@ namespace WaslaGui_fmt {
             _add(new configItem("persistent_keepalive", &persistent_keepalive, itemType::integer));
             _add(new configItem("reserved_base64", &reserved_base64, itemType::string));
             _add(new configItem("warp_license_key", &warp_license_key, itemType::string));
+            _add(new configItem("warp_device_id", &warp_device_id, itemType::string));
+            _add(new configItem("warp_token", &warp_token, itemType::string));
+            _add(new configItem("warp_account_type", &warp_account_type, itemType::string));
         };
 
         QString DisplayType() override { return "WireGuard"; };
