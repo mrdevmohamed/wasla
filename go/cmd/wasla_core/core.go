@@ -66,7 +66,42 @@ func parseConfig(content []byte) (option.Options, error) {
 // (no experimental.v2ray_api listen socket needed — see poc-stats).
 // It also attaches a trafficcontrol.Manager the same way so the GUI's
 // Connection tab can list live connections (see ListConnections).
+// Main boxes use the default cache file (./cache.db) and therefore own its
+// exclusive lock; short-lived test boxes must use createTestBox instead.
 func createBox(configJSON []byte, statsOutbounds []string) (*box.Box, context.CancelFunc, *v2rayapi.StatsService, *trafficcontrol.Manager, error) {
+	return createBoxWithCachePath(configJSON, statsOutbounds, "")
+}
+
+// createTestBox builds a short-lived box for the Test RPC (UrlTest and
+// FullTest). It is createBox with an isolated cache file: every box created
+// with a PlatformLogWriter gets a cache-file service (sing-box box.go:154)
+// whose default path is "./cache.db", and bbolt opens that file with an
+// exclusive lock and a 1s timeout, retrying 10x (cachefile/cache.go:179).
+// The running main box holds the lock for its whole lifetime, so a test box
+// sharing the path fails at start with "initialize cache-file: timeout" —
+// every URL Test failed on every profile while a profile was running. A
+// unique temp path per test box removes the contention while keeping the
+// PlatformLogWriter, so test-box logs still reach the GUI log. The returned
+// cleanup removes the temp file; call it after closing the box.
+func createTestBox(configJSON []byte) (*box.Box, context.CancelFunc, func(), error) {
+	f, err := os.CreateTemp("", "wasla-test-cache-*.db")
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	path := f.Name()
+	_ = f.Close()
+	// bbolt creates the database itself; drop the empty placeholder so a
+	// stale file can never be reused.
+	_ = os.Remove(path)
+	inst, cancel, _, _, err := createBoxWithCachePath(configJSON, nil, path)
+	if err != nil {
+		_ = os.Remove(path)
+		return nil, nil, nil, err
+	}
+	return inst, cancel, func() { _ = os.Remove(path) }, nil
+}
+
+func createBoxWithCachePath(configJSON []byte, statsOutbounds []string, cachePath string) (*box.Box, context.CancelFunc, *v2rayapi.StatsService, *trafficcontrol.Manager, error) {
 	options, err := parseConfig(configJSON)
 	if err != nil {
 		return nil, nil, nil, nil, err
@@ -75,6 +110,15 @@ func createBox(configJSON []byte, statsOutbounds []string) (*box.Box, context.Ca
 		options.Log = &option.LogOptions{}
 	}
 	options.Log.DisableColor = true
+	if cachePath != "" {
+		if options.Experimental == nil {
+			options.Experimental = &option.ExperimentalOptions{}
+		}
+		if options.Experimental.CacheFile == nil {
+			options.Experimental.CacheFile = &option.CacheFileOptions{}
+		}
+		options.Experimental.CacheFile.Path = cachePath
+	}
 
 	var statsSvc *v2rayapi.StatsService
 	if len(statsOutbounds) > 0 {
