@@ -93,9 +93,14 @@ func (s *server) Test(ctx context.Context, in *gen.TestReq) (out *gen.TestResp, 
 		var i *box.Box
 		var cancel context.CancelFunc
 		if in.Config != nil {
-			// Test instance (no traffic stats attached).
-			i, cancel, _, _, err = createBox([]byte(in.Config.CoreConfig), nil)
+			// Test instance (no traffic stats attached). A test box gets
+			// its own temp cache file (see createTestBox): sharing the
+			// main box's ./cache.db fails at start with
+			// "initialize cache-file: timeout" while a profile runs.
+			var cleanup func()
+			i, cancel, cleanup, err = createTestBox([]byte(in.Config.CoreConfig))
 			if i != nil {
+				defer cleanup()
 				defer i.Close()
 				defer cancel()
 			}
@@ -118,8 +123,9 @@ func (s *server) Test(ctx context.Context, in *gen.TestReq) (out *gen.TestResp, 
 		ms, err = grpc_server.TcpPing(in.Address, in.Timeout)
 		out.Ms = ms
 	} else if in.Mode == gen.TestMode_FullTest {
-		i, cancel, _, _, err := createBox([]byte(in.Config.CoreConfig), nil)
+		i, cancel, cleanup, err := createTestBox([]byte(in.Config.CoreConfig))
 		if i != nil {
+			defer cleanup()
 			defer i.Close()
 			defer cancel()
 		}
