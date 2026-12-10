@@ -3,6 +3,9 @@
 #include "3rdparty/QThreadCreateThread.hpp"
 
 #include <random>
+#include <chrono>
+#include <future>
+#include <thread>
 
 #include <QApplication>
 #include <QUrlQuery>
@@ -10,6 +13,7 @@
 #include <QTimer>
 #include <QMessageBox>
 #include <QFile>
+#include <QHostInfo>
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -190,6 +194,29 @@ bool IsIpAddressV6(const QString &str) {
     if (address.protocol() == QAbstractSocket::IPv6Protocol)
         return true;
     return false;
+}
+
+QString ResolveDomainPreferIPv4(const QString &host, int timeoutMs) {
+    if (host.isEmpty() || IsIpAddress(host)) return host;
+    auto promise = std::make_shared<std::promise<QString>>();
+    auto future = promise->get_future();
+    // Detached worker: on timeout the caller returns `host` and the
+    // thread's result is discarded via the shared promise state.
+    // (A std::future from std::async would block in its destructor.)
+    std::thread([promise, host] {
+        QHostInfo info = QHostInfo::fromName(host);
+        QString v4, v6;
+        if (info.error() == QHostInfo::NoError) {
+            for (const auto &addr : info.addresses()) {
+                if (addr.protocol() == QAbstractSocket::IPv4Protocol && v4.isEmpty()) v4 = addr.toString();
+                else if (addr.protocol() == QAbstractSocket::IPv6Protocol && v6.isEmpty()) v6 = addr.toString();
+            }
+        }
+        promise->set_value(!v4.isEmpty() ? v4 : v6);
+    }).detach();
+    if (future.wait_for(std::chrono::milliseconds(timeoutMs)) != std::future_status::ready) return host;
+    QString ip = future.get();
+    return ip.isEmpty() ? host : ip;
 }
 
 QString DisplayTime(long long time, int formatType) {

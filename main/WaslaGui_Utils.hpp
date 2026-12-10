@@ -113,6 +113,19 @@ bool IsIpAddressV4(const QString &str);
 
 bool IsIpAddressV6(const QString &str);
 
+// Resolves `host` to a literal IP address using the SYSTEM resolver
+// (QHostInfo — the OS resolver, not the core's DoH lookup).
+// Prefers IPv4: returns the first IPv4 address, else the first IPv6
+// address, else `host` unchanged. The lookup runs on a worker thread
+// and the caller waits at most `timeoutMs` (default 3000); on timeout
+// or failure it returns `host` unchanged, so the core falls back to
+// today's domain-peer behaviour. A host that is already an IP is
+// returned as-is. Never blocks the caller longer than the timeout.
+// Used by the WireGuard emission so the core never depends on its own
+// (DoH doh.pub) lookup for the peer address (2026-12-11, Jana:
+// domain peer fails, literal IP works).
+QString ResolveDomainPreferIPv4(const QString &host, int timeoutMs = 3000);
+
 // [2001:4860:4860::8888] -> 2001:4860:4860::8888
 inline QString UnwrapIPV6Host(QString &str) {
     return str.replace("[", "").replace("]", "");
