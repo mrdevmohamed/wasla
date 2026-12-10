@@ -71,11 +71,6 @@ func Updater() {
 	os.RemoveAll("./wasla_update")
 	os.RemoveAll("./wasla.zip")
 	os.RemoveAll("./wasla.tar.gz")
-
-	// remove leftover binaries from a previous install
-	os.Remove("./wasla.exe")
-	os.Remove("./wasla.png")
-	os.Remove("./wasla_core.exe")
 }
 
 func Exist(path string) bool {
