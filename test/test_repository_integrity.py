@@ -2419,11 +2419,78 @@ class RepositoryIntegrityTests(unittest.TestCase):
         self.assertNotIn('endpoint["warp_license_key"]', body)
         self.assertNotIn('"warp_license_key"', body)
 
+    def test_wireguard_peer_domain_resolved_to_literal_ip(self) -> None:
+        # Peer-DNS fix (2026-12-11, Jana: domain peer fails, literal
+        # IP works — the core's runtime ResolvePeer via DoH doh.pub
+        # fails on her network): a WireGuard domain peer must be
+        # resolved at config-build time with the SYSTEM resolver and
+        # emitted as a literal IP, IPv4-preferred, with the domain
+        # kept stored in the profile and used as fallback when
+        # resolution fails. The dns-direct rule must follow the
+        # emitted address, not the stored domain.
+        utils_hpp = (ROOT / "main" / "WaslaGui_Utils.hpp").read_text(encoding="utf-8")
+        self.assertIn(
+            "QString ResolveDomainPreferIPv4(const QString &host, int timeoutMs = 3000);",
+            utils_hpp,
+        )
+        utils = (ROOT / "main" / "WaslaGui_Utils.cpp").read_text(encoding="utf-8")
+        helper = re.search(
+            r"(?ms)QString ResolveDomainPreferIPv4\(const QString &host, int timeoutMs\) \{(.*?)\n\}",
+            utils,
+        )
+        self.assertIsNotNone(helper, "ResolveDomainPreferIPv4 must be defined")
+        helper_body = helper.group(1)
+        # System resolver (not the core's DoH lookup).
+        self.assertIn("QHostInfo::fromName(host)", helper_body)
+        # IPv4 preferred over IPv6.
+        self.assertIn("QAbstractSocket::IPv4Protocol", helper_body)
+        self.assertIn("QAbstractSocket::IPv6Protocol", helper_body)
+        self.assertLess(
+            helper_body.index("QAbstractSocket::IPv4Protocol"),
+            helper_body.index("QAbstractSocket::IPv6Protocol"),
+            "IPv4 must be preferred over IPv6",
+        )
+        self.assertIn("!v4.isEmpty() ? v4 : v6", helper_body)
+        # Bounded wait: never blocks the caller longer than the timeout.
+        self.assertIn("wait_for", helper_body)
+        # Fallback to the domain on timeout/failure; IPs pass through.
+        self.assertIn("IsIpAddress(host)", helper_body)
+        self.assertIn("return host", helper_body)
+
+        box = (ROOT / "fmt" / "Bean2CoreObj_box.cpp").read_text(encoding="utf-8")
+        emit = re.search(
+            r"(?ms)WireGuardBean::BuildCoreObjSingBox\(\)(.*?)" r"\n    \}\n\} // namespace",
+            box,
+        )
+        self.assertIsNotNone(emit, "WireGuardBean::BuildCoreObjSingBox must exist")
+        body = emit.group(1)
+        self.assertIn(
+            '{"address", ResolveDomainPreferIPv4(serverAddress.trimmed())}',
+            body,
+            "peer address must be resolved at build time",
+        )
+        self.assertNotIn("serverAddress =", body, "stored domain must never be overwritten")
+
+        # The dns-direct rule follows the emitted peer address.
+        builder = (ROOT / "db" / "ConfigBuilder.cpp").read_text(encoding="utf-8")
+        self.assertIn("effectiveServerAddress", builder)
+        self.assertIn('endpoint["peers"].toArray()', builder)
+        self.assertIn(
+            'status->domainListDNSDirect += "full:" + effectiveServerAddress;',
+            builder,
+        )
+        # No hardcoded type string here: the chain-validation test
+        # forbids ent->type checks in this file.
+        self.assertNotIn('ent->type == "wireguard"', builder)
+
     def test_wireguard_endpoint_json_shape(self) -> None:
         # The wgcf-style config (PrivateKey, v4+v6 addresses, DNS,
         # MTU 1280, peer public key, engage endpoint :2408, full
         # AllowedIPs, keepalive 25, 3-byte reserved) must map to
-        # exactly this wireguard endpoint object.
+        # exactly this wireguard endpoint object. The peer address
+        # is the literal IPv4 the mapper emits: the domain is
+        # resolved at build time (peer-DNS fix, 2026-12-11), so the
+        # sample pins the post-fix shape, not the domain.
         import json
 
         sample = json.loads(
@@ -2445,7 +2512,7 @@ class RepositoryIntegrityTests(unittest.TestCase):
                 "private_key": "ffdTjAfoq9WBtKx5+cxikP0y1bskGaml0fsdYR3Wnsg=",
                 "peers": [
                     {
-                        "address": "engage.cloudflareclient.com",
+                        "address": "162.159.192.1",
                         "port": 2408,
                         "public_key": "xxdd/cZKm5WkloqxSuQCNAkPryipez+qVMFyosy+YwU=",
                         "allowed_ips": ["0.0.0.0/0", "::/0"],

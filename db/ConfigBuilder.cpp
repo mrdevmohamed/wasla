@@ -545,8 +545,21 @@ namespace WaslaGui {
                 if (!server.isEmpty()) serverAddress = server;
             }
 
-            if (!IsIpAddress(serverAddress)) {
-                status->domainListDNSDirect += "full:" + serverAddress;
+            // The dns-direct rule must follow the address actually
+            // emitted: a WireGuard bean resolves a domain peer to a
+            // literal IP at emission time (system resolver), so the
+            // stored domain must not keep the dead engage rule alive.
+            // Keyed on the emitted endpoint's peers array (only
+            // WireGuard endpoints have one), not on a type string —
+            // test_wireguard_chain_udp_detour_validation forbids
+            // hardcoded ent->type checks in this file.
+            auto effectiveServerAddress = serverAddress;
+            if (isEndpoint) {
+                auto peers = endpoint["peers"].toArray();
+                if (!peers.isEmpty()) effectiveServerAddress = peers[0].toObject()["address"].toString();
+            }
+            if (!IsIpAddress(effectiveServerAddress)) {
+                status->domainListDNSDirect += "full:" + effectiveServerAddress;
             }
 
             // Phase 2c: in payload mode the real sshd is a second

@@ -616,7 +616,16 @@ namespace WaslaGui_fmt {
         if (!address.isEmpty()) endpoint["address"] = address;
 
         QJsonObject peer{
-            {"address", serverAddress.trimmed()},
+            // Peer DNS fix (2026-12-11): resolve the peer domain here,
+            // with the SYSTEM resolver, and emit a literal IP — the core's
+            // runtime ResolvePeer (DNS rule engage -> dns-direct DoH
+            // doh.pub) fails on some networks while a literal IP works.
+            // The domain stays stored in the profile (display + next
+            // start re-resolves it); on resolution failure the domain is
+            // emitted unchanged (today's behaviour). IPv4 is preferred:
+            // an IPv6-only answer would fail with ENETUNREACH on
+            // IPv4-only machines.
+            {"address", ResolveDomainPreferIPv4(serverAddress.trimmed())},
             {"port", serverPort},
             {"public_key", public_key.trimmed()},
         };
