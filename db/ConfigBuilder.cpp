@@ -555,7 +555,14 @@ namespace WaslaGui {
             // hardcoded ent->type checks in this file.
             auto effectiveServerAddress = serverAddress;
             if (isEndpoint) {
-                auto peers = endpoint["peers"].toArray();
+                // NOTE: read with value(), never operator[]: the non-const
+                // operator[] INSERTS a null "peers" key into endpoints
+                // that don't have one (e.g. OpenVPN), and sing-box's
+                // strict decoder rejects the unknown field — v2.0.11
+                // regression (2026-12-11): every start config containing
+                // a non-WireGuard endpoint failed to load with
+                // `endpoints[0].peers: json: unknown field "peers"`.
+                auto peers = endpoint.value("peers").toArray();
                 if (!peers.isEmpty()) effectiveServerAddress = peers[0].toObject()["address"].toString();
             }
             if (!IsIpAddress(effectiveServerAddress)) {

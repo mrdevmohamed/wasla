@@ -2474,7 +2474,7 @@ class RepositoryIntegrityTests(unittest.TestCase):
         # The dns-direct rule follows the emitted peer address.
         builder = (ROOT / "db" / "ConfigBuilder.cpp").read_text(encoding="utf-8")
         self.assertIn("effectiveServerAddress", builder)
-        self.assertIn('endpoint["peers"].toArray()', builder)
+        self.assertIn('endpoint.value("peers").toArray()', builder)
         self.assertIn(
             'status->domainListDNSDirect += "full:" + effectiveServerAddress;',
             builder,
@@ -2482,6 +2482,36 @@ class RepositoryIntegrityTests(unittest.TestCase):
         # No hardcoded type string here: the chain-validation test
         # forbids ent->type checks in this file.
         self.assertNotIn('ent->type == "wireguard"', builder)
+
+    def test_endpoint_peers_read_must_not_mutate(self) -> None:
+        # v2.0.11 regression (2026-12-11): the dns-direct block read
+        # the emitted endpoint's peers with the non-const
+        # `endpoint["peers"]`, and QJsonObject::operator[] INSERTS a
+        # null "peers" key into objects that don't have one. Every
+        # non-WireGuard endpoint (OpenVPN) was therefore emitted
+        # with `"peers": null`, and sing-box's strict decoder
+        # rejected every start config containing one with
+        # `endpoints[0].peers: json: unknown field "peers"` — no
+        # profile could start at all. The read must use the const
+        # accessor value(), which never inserts. The WireGuard
+        # emission itself (fmt/Bean2CoreObj_box.cpp) still writes
+        # `endpoint["peers"] = ...` — that is a deliberate write in
+        # a different file and is out of scope here.
+        builder = (ROOT / "db" / "ConfigBuilder.cpp").read_text(encoding="utf-8")
+        self.assertNotIn(
+            'endpoint["peers"]',
+            builder,
+            "reading endpoint peers with operator[] inserts a null "
+            '"peers" key into non-WireGuard endpoints',
+        )
+        self.assertIn(
+            'endpoint.value("peers").toArray()',
+            builder,
+            "the peers read must use the const value() accessor",
+        )
+        # The dns-direct rule still keys on the emitted peers array.
+        self.assertIn("effectiveServerAddress", builder)
+        self.assertIn('peers[0].toObject()["address"]', builder)
 
     def test_wireguard_endpoint_json_shape(self) -> None:
         # The wgcf-style config (PrivateKey, v4+v6 addresses, DNS,
