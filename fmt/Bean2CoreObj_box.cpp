@@ -558,6 +558,16 @@ namespace WaslaGui_fmt {
         if (route_metric != 0) endpoint["route_metric"] = route_metric;
         if (explicit_exit_notify > 0) endpoint["explicit_exit_notify"] = explicit_exit_notify;
 
+        // Slow servers (e.g. a public VPNGate server reached through a
+        // VLESS detour, where the handshake runs TCP-inside-TCP) can
+        // need longer than sing-box's 60s default handshake deadline
+        // (sing-openvpn tlsHandshakeTotalDuration; the session deadline
+        // is handshakeWindow, client_session_tls.go:241). Give every
+        // attempt 120s before the supervisor kills and retries it.
+        // badoption.Duration parses a string ("120s"), same shape as
+        // hop_interval above — a bare number is rejected.
+        endpoint["handshake_window"] = "120s";
+
         result.endpoint = endpoint;
         return result;
     }
