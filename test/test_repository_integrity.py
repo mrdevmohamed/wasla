@@ -1993,6 +1993,9 @@ class RepositoryIntegrityTests(unittest.TestCase):
                 "data_ciphers": ["AES-128-CBC"],
                 "data_ciphers_fallback": "AES-128-CBC",
                 "auth": "SHA1",
+                # Slow servers (public VPNGate through a detour) need
+                # longer than sing-box's 60s default handshake deadline.
+                "handshake_window": "120s",
             },
         )
         # No `cipher`: sing-box rejects it in TLS mode. No
@@ -2019,6 +2022,7 @@ class RepositoryIntegrityTests(unittest.TestCase):
             'endpoint["tls"] = tls',
             'endpoint["data_ciphers"]',
             'endpoint["data_ciphers_fallback"]',
+            'endpoint["handshake_window"] = "120s"',
             'tls["certificate"]',
             'tls["client_certificate"]',
             'tls["client_key"]',
